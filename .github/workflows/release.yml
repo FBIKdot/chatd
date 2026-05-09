@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+
+      - run: go vet ./...
+
+      - run: pnpm install
+        working-directory: frontend
+
+      - run: pnpm build
+        working-directory: frontend
+
+      - run: npx tsc --noEmit
+        working-directory: frontend
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9'
+
+      - run: pnpm install && pnpm build
+        working-directory: frontend
+
+      - name: Build binaries
+        run: |
+          TAG=${{ github.ref_name }}
+          COMMIT=$(git rev-parse --short HEAD)
+          LDFLAGS="-X main.version=${TAG} -X main.commit=${COMMIT}"
+          mkdir dist
+
+          GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS" -o dist/chatd-${TAG}-windows-amd64.exe .
+          GOOS=linux   GOARCH=amd64 go build -ldflags "$LDFLAGS" -o dist/chatd-${TAG}-linux-amd64 .
+          GOOS=darwin  GOARCH=amd64 go build -ldflags "$LDFLAGS" -o dist/chatd-${TAG}-darwin-amd64 .
+
+          cd dist && sha256sum * > checksums.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
