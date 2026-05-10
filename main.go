@@ -46,14 +46,15 @@ const (
 )
 
 type Server struct {
-	mu        sync.RWMutex
-	channels  map[string]*Channel
-	users     map[string]*User
-	wsClients map[*websocket.Conn]*Client
-	addr      string
-	server    *http.Server
-	closing   bool
-	verbose   bool
+	mu               sync.RWMutex
+	channels         map[string]*Channel
+	users            map[string]*User
+	wsClients        map[*websocket.Conn]*Client
+	addr             string
+	server           *http.Server
+	closing          bool
+	verbose          bool
+	userCountChanged chan struct{}
 }
 
 type Channel struct {
@@ -101,11 +102,12 @@ func sysMsg(key string, params ...string) WSMessage {
 
 func newServer(port int, verbose bool) *Server {
 	return &Server{
-		channels:  make(map[string]*Channel),
-		users:     make(map[string]*User),
-		wsClients: make(map[*websocket.Conn]*Client),
-		addr:      fmt.Sprintf(":%d", port),
-		verbose:   verbose,
+		channels:         make(map[string]*Channel),
+		users:            make(map[string]*User),
+		wsClients:        make(map[*websocket.Conn]*Client),
+		addr:             fmt.Sprintf(":%d", port),
+		verbose:          verbose,
+		userCountChanged: make(chan struct{}, 1),
 	}
 }
 
@@ -407,6 +409,11 @@ func (c *Client) handleLeave() {
 
 	c.username = ""
 	c.channels = nil
+
+	select {
+	case c.server.userCountChanged <- struct{}{}:
+	default:
+	}
 }
 
 func (c *Client) handleLeaveChannel(channel string) {
@@ -512,28 +519,37 @@ func (s *Server) handleExit(w http.ResponseWriter, r *http.Request) {
 	s.broadcastToAll(sysMsg("server_closing_warn"))
 
 	go func() {
-		for {
-			time.Sleep(time.Second)
-			s.mu.RLock()
-			userCount := len(s.users)
-			closing := s.closing
+		s.mu.RLock()
+		if len(s.users) == 0 {
 			s.mu.RUnlock()
-			if userCount == 0 || closing {
-				s.mu.Lock()
-				if !s.closing {
-					s.closing = true
-					s.mu.Unlock()
-
-					if s.server != nil {
-						s.server.Close()
-					}
-				} else {
-					s.mu.Unlock()
-				}
+			s.shutdownServer()
+			return
+		}
+		s.mu.RUnlock()
+		for range s.userCountChanged {
+			s.mu.RLock()
+			empty := len(s.users) == 0
+			s.mu.RUnlock()
+			if empty {
+				s.shutdownServer()
 				return
 			}
 		}
 	}()
+}
+
+func (s *Server) shutdownServer() {
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return
+	}
+	s.closing = true
+	s.mu.Unlock()
+
+	if s.server != nil {
+		s.server.Close()
+	}
 }
 
 func (s *Server) handleChannels(w http.ResponseWriter, r *http.Request) {
@@ -961,14 +977,15 @@ func main() {
 			})
 			os.Exit(0)
 		}
-		go runServer(channels, port)
-		time.Sleep(500 * time.Millisecond)
+		ready := make(chan struct{})
+		go runServer(channels, port, ready)
+		<-ready
 		os.Exit(0)
 	}
-	runServer(channels, port)
+	runServer(channels, port, nil)
 }
 
-func runServer(channels []string, port int) {
+func runServer(channels []string, port int, ready chan struct{}) {
 	html := getIndexHTML()
 	if html == "" {
 		fmt.Fprintf(os.Stderr, "Error: frontend not built. Run 'cd frontend && pnpm build' first.\n")
@@ -983,6 +1000,10 @@ func runServer(channels []string, port int) {
 		os.Exit(1)
 	}
 	ln.Close()
+
+	if ready != nil {
+		close(ready)
+	}
 
 	if isRunning(port) {
 		fmt.Fprintf(os.Stderr, "Error: chatd is already running on port %d\n", port)
