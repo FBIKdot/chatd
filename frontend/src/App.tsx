@@ -1,4 +1,4 @@
-import { Component, createSignal, createEffect, onCleanup, For, Show } from 'solid-js';
+import { Component, createSignal, createEffect, createMemo, onCleanup, For, Show } from 'solid-js';
 import { createStore } from 'solid-js/store';
 
 type Locale = 'zh' | 'en';
@@ -13,6 +13,16 @@ interface Message {
   timestamp?: string;
   channel?: string;
 }
+
+interface MessageGroup {
+  username: string;
+  timestamp: string;
+  messages: { content: string; timestamp?: string }[];
+}
+
+type RenderItem =
+  | { kind: 'system'; msg: Message }
+  | { kind: 'group'; group: MessageGroup };
 
 interface AppState {
   username: string;
@@ -83,6 +93,41 @@ function detectLocale(): Locale {
   if (stored === 'en' || stored === 'zh') return stored;
   if (navigator.language.startsWith('zh')) return 'zh';
   return 'en';
+}
+
+function buildGroups(msgs: Message[]): RenderItem[] {
+  const result: RenderItem[] = [];
+  let group: MessageGroup | null = null;
+  const MERGE_WINDOW = 5 * 60 * 1000;
+
+  for (const msg of msgs) {
+    if (msg.type === 'system') {
+      if (group) { result.push({ kind: 'group', group }); group = null; }
+      result.push({ kind: 'system', msg });
+      continue;
+    }
+    if (!msg.username || !msg.content) continue;
+
+    if (!group) {
+      group = { username: msg.username, timestamp: msg.timestamp || '', messages: [{ content: msg.content, timestamp: msg.timestamp }] };
+      continue;
+    }
+
+    if (group.username === msg.username) {
+      const lastTs = group.messages[group.messages.length - 1].timestamp;
+      const lastTime = lastTs ? new Date(lastTs).getTime() : 0;
+      const curTime = msg.timestamp ? new Date(msg.timestamp).getTime() : 0;
+      if (curTime - lastTime <= MERGE_WINDOW) {
+        group.messages.push({ content: msg.content, timestamp: msg.timestamp });
+        continue;
+      }
+    }
+
+    result.push({ kind: 'group', group });
+    group = { username: msg.username, timestamp: msg.timestamp || '', messages: [{ content: msg.content, timestamp: msg.timestamp }] };
+  }
+  if (group) result.push({ kind: 'group', group });
+  return result;
 }
 
 const App: Component = () => {
@@ -255,20 +300,23 @@ const App: Component = () => {
 
   const downloadHistory = () => {
     const msgs = state.messages[state.channel] || [];
-    const data = msgs.map((m) => ({
-      type: m.type,
-      username: m.username,
-      content: m.content || m.system,
-      timestamp: m.timestamp,
-    }));
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const lines = msgs.map((m) => {
+      const ts = m.timestamp ? `[${m.timestamp}]` : '[]';
+      if (m.type === 'message') {
+        return `${ts} ${m.username}: ${m.content}`;
+      }
+      return `${ts} --- ${m.system || ''}`;
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `chat-${state.channel}-${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `chat-${state.channel}-${new Date().toISOString().split('T')[0]}.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const items = createMemo(() => buildGroups(state.messages[state.channel] || []));
 
   connectWebSocket();
 
@@ -394,25 +442,31 @@ const App: Component = () => {
               </div>
             </div>
 
-            <div class="flex-1 overflow-y-auto p-4 space-y-3">
-              <For each={state.messages[state.channel] || []}>
-                {(msg) => (
-                  <div class={`message-enter ${msg.type === 'system' ? 'text-gray-400 text-center text-sm' : ''}`}>
-                    <Show when={msg.type === 'message'}>
-                      <div class="flex gap-2">
-                        <span class="font-medium text-blue-400">{msg.username}:</span>
-                        <span class="text-gray-200">{msg.content}</span>
+            <div class="flex-1 overflow-y-auto p-4 space-y-1.5">
+              <For each={items()}>
+                {(item) => (
+                  <>
+                    <Show when={item.kind === 'system'}>
+                      <div class="message-enter text-gray-400 text-center text-sm py-1">
+                        <span>{item.msg.system}</span>
                       </div>
-                      <Show when={msg.timestamp}>
-                        <div class="text-xs text-gray-500 mt-1">
-                          {new Date(msg.timestamp!).toLocaleString(state.locale === 'zh' ? 'zh-CN' : 'en-US')}
+                    </Show>
+                    <Show when={item.kind === 'group'}>
+                      <div class="message-enter">
+                        <div class="flex gap-2 items-baseline">
+                          <span class="font-medium text-blue-400">{item.group.username}</span>
+                          <span class="text-xs text-gray-500">{new Date(item.group.timestamp).toLocaleString(state.locale === 'zh' ? 'zh-CN' : 'en-US')}</span>
                         </div>
-                      </Show>
+                        <div class="ml-0">
+                          <For each={item.group.messages}>
+                            {(m) => (
+                              <div class="text-gray-200">{m.content}</div>
+                            )}
+                          </For>
+                        </div>
+                      </div>
                     </Show>
-                    <Show when={msg.type === 'system'}>
-                      <span>{msg.system}</span>
-                    </Show>
-                  </div>
+                  </>
                 )}
               </For>
               <div ref={messagesEndRef} />
