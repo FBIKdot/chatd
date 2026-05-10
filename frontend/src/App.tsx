@@ -147,6 +147,7 @@ const App: Component = () => {
   const [inputMessage, setInputMessage] = createSignal('');
   const [wsConnected, setWsConnected] = createSignal(false);
   let messagesEndRef: HTMLDivElement | undefined;
+  let textareaRef: HTMLTextAreaElement | undefined;
   let ws: WebSocket | null = null;
 
   const t = (key: string) => ui[state.locale][key] || key;
@@ -274,6 +275,19 @@ const App: Component = () => {
     setState('channel', 'channel');
   };
 
+  const autoResize = (el: HTMLTextAreaElement) => {
+    el.style.height = 'auto';
+    const lineHeight = parseInt(getComputedStyle(el).lineHeight) || 24;
+    const maxHeight = lineHeight * 3 + 16;
+    if (el.scrollHeight > maxHeight) {
+      el.style.height = maxHeight + 'px';
+      el.style.overflowY = 'auto';
+    } else {
+      el.style.height = el.scrollHeight + 'px';
+      el.style.overflowY = 'hidden';
+    }
+  };
+
   const sendMessage = () => {
     const content = inputMessage().trim();
     if (!content || !ws || !wsConnected()) return;
@@ -325,6 +339,11 @@ const App: Component = () => {
     if (msgs?.length && messagesEndRef) {
       messagesEndRef.scrollIntoView({ behavior: 'smooth' });
     }
+  });
+
+  createEffect(() => {
+    inputMessage();
+    if (textareaRef) autoResize(textareaRef);
   });
 
   onCleanup(() => {
@@ -474,13 +493,14 @@ const App: Component = () => {
 
             <div class="p-4 bg-gray-800 border-t border-gray-700">
               <div class="flex gap-2">
-                <input
-                  type="text"
+                <textarea
+                  ref={textareaRef}
                   placeholder={t('inputMessage')}
                   value={inputMessage()}
-                  onInput={(e) => setInputMessage(e.currentTarget.value)}
+                  onInput={(e) => { setInputMessage(e.currentTarget.value); autoResize(e.currentTarget); }}
                   onKeyPress={handleKeyPress}
-                  class="flex-1 px-4 py-2 bg-gray-700 border border-gray-600 rounded-lg focus:outline-none focus:border-blue-500"
+                  rows="1"
+                  class="flex-1 px-4 py-2 bg-gray-700 border border-gray-600 rounded-lg focus:outline-none focus:border-blue-500 resize-none"
                 />
                 <button
                   onClick={sendMessage}
