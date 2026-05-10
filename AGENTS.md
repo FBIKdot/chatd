@@ -59,7 +59,7 @@ Go 提供 WebSocket（`/ws`）。Vite 仅提供 UI 热更新——没有 WS 代�
 - **Windows**：`os.StartProcess` 重新启动自身，追加 `--foreground` 参数，父进程立即退出。子进程接管 PID 文件。
 - **Unix**：`go runServer(...)` 在 goroutine 中启动，`time.Sleep(500ms)` 后父进程退出。
 
-`--foreground` 模式下不写 PID 文件，直接阻塞运行并处理信号。
+`--foreground` 模式下直接阻塞运行并处理信号。
 
 ## 锁规则（防死锁）
 

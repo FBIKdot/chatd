@@ -989,9 +989,7 @@ func runServer(channels []string, port int) {
 		os.Exit(1)
 	}
 
-	if !*flagForeground {
-		writePidFile(port, verbose)
-	}
+	writePidFile(port, verbose)
 
 	s := newServer(port, verbose)
 	for _, ch := range channels {
